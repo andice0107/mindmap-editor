@@ -85,6 +85,7 @@ let selLinks = new Set();     // 多選時一起選到的自由連結線
 let selLink = null;           // 選取的連結線 id
 let view = { x: 0, y: 0, z: 1 };
 let drawMode = false, multiMode = false, boxMode = false;
+let lassoMode = (() => { try { return localStorage.getItem('mindmap-editor-lasso') === '1'; } catch (e) { return false; } })(); // false = 矩形圈選, true = 自由圈選
 let presenting = false, pState = null;
 let readMode = null;
 let ansMode = null;           // 學生作答模式 { answers:{}, checked:false, show:false }
@@ -781,7 +782,9 @@ function uiLayer(vis) {
     if (n) { const r = nodeRect(n), fs = 13 / z, t = `寬 ${Math.round(n.width)} × 高 ${Math.round(n.height)}`;
       s += `<g pointer-events="none"><rect x="${r.x + r.w + 12 / z}" y="${r.y + r.h + 10 / z}" width="${t.length * fs * 0.62 + 16 / z}" height="${24 / z}" rx="${6 / z}" fill="#1e293b"/><text x="${r.x + r.w + 20 / z}" y="${r.y + r.h + 22 / z}" font-size="${fs}" fill="#fff" dominant-baseline="central">${t}</text></g>`; }
   }
-  if (gesture && gesture.type === 'marquee' && gesture.rect) {
+  if (gesture && gesture.type === 'marquee' && gesture.lasso && gesture.pts && gesture.pts.length > 1) {
+    s += `<path d="M${gesture.pts.map(q => `${q.x},${q.y}`).join('L')}Z" fill="#4f46e514" stroke="#4f46e5" stroke-width="${1.5 / z}" stroke-dasharray="${6 / z},${4 / z}" stroke-linejoin="round" pointer-events="none"/>`;
+  } else if (gesture && gesture.type === 'marquee' && gesture.rect) {
     const b = gesture.rect;
     s += `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#4f46e514" stroke="#4f46e5" stroke-width="${1.5 / z}" stroke-dasharray="${6 / z},${4 / z}" pointer-events="none"/>`;
   }
@@ -1203,7 +1206,7 @@ svg.addEventListener('pointerdown', e => {
   }
   if (hit.kind === 'link') { gesture = { ...base, type: 'link', id: hit.id }; return; }
   if (e.pointerType === 'touch') { gesture = { ...base, type: 'pan', vx: view.x, vy: view.y }; return; }
-  gesture = { ...base, type: 'marquee', add: base.shift || multiMode };
+  gesture = { ...base, type: 'marquee', add: base.shift || multiMode, lasso: lassoMode, pts: lassoMode ? [base.w0] : null };
 });
 
 let longTimer = null, lastPointerWorld = null;
@@ -1219,7 +1222,7 @@ svg.addEventListener('pointermove', e => {
   const w = toWorld(e.clientX, e.clientY);
   switch (gesture.type) {
     case 'pan': view.x = gesture.vx + dx; view.y = gesture.vy + dy; applyView(); break;
-    case 'marquee': gesture.rect = { x: Math.min(gesture.w0.x, w.x), y: Math.min(gesture.w0.y, w.y), w: Math.abs(w.x - gesture.w0.x), h: Math.abs(w.y - gesture.w0.y) }; requestRender(); break;
+    case 'marquee': if (gesture.lasso) { const L = gesture.pts[gesture.pts.length - 1]; if (Math.hypot(w.x - L.x, w.y - L.y) * view.z > 3) gesture.pts.push(w); } gesture.rect = { x: Math.min(gesture.w0.x, w.x), y: Math.min(gesture.w0.y, w.y), w: Math.abs(w.x - gesture.w0.x), h: Math.abs(w.y - gesture.w0.y) }; requestRender(); break;
     case 'note': break;
     case 'node': {
       if (!gesture.dragIds) {
@@ -1334,9 +1337,13 @@ function endPointer(e) {
   switch (g.type) {
     case 'marquee': {
       if (!g.moved || !g.rect) { if (selNodes.size || selLink || selLinks.size) { (selNodes.clear(), selLinks.clear()); selLink = null; render(); syncPanel(); } break; }
-      const R = g.rect, inR = p => p.x >= R.x && p.x <= R.x + R.w && p.y >= R.y && p.y <= R.y + R.h;
+      const R = g.rect, poly = g.lasso && g.pts && g.pts.length > 2 ? g.pts : null;
+      const inPoly = p => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) c = !c; } return c; };
+      const inR = poly ? inPoly : (p => p.x >= R.x && p.x <= R.x + R.w && p.y >= R.y && p.y <= R.y + R.h);
       const hitN = new Set(), vis = visibleSet();
-      vis.forEach(id => { const q = nodeRect(N(id)); if (q.x < R.x + R.w && q.x + q.w > R.x && q.y < R.y + R.h && q.y + q.h > R.y) hitN.add(id); });
+      vis.forEach(id => { const q = nodeRect(N(id));
+        if (poly) { const pts = [{ x: q.x + q.w / 2, y: q.y + q.h / 2 }, { x: q.x, y: q.y }, { x: q.x + q.w, y: q.y }, { x: q.x, y: q.y + q.h }, { x: q.x + q.w, y: q.y + q.h }]; if (pts.some(inPoly) || poly.some(a => a.x >= q.x && a.x <= q.x + q.w && a.y >= q.y && a.y <= q.y + q.h)) hitN.add(id); }
+        else if (q.x < R.x + R.w && q.x + q.w > R.x && q.y < R.y + R.h && q.y + q.h > R.y) hitN.add(id); });
       const hitL = new Set();
       P.links.forEach(l => { if ((l.a.node && !vis.has(l.a.node)) || (l.b.node && !vis.has(l.b.node))) return; const gg = linkGeom(l); if ((inR(gg.A) || hitN.has(l.a.node)) && (inR(gg.B) || hitN.has(l.b.node)) && (inR(gg.A) || inR(gg.B) || inR(gg.M))) hitL.add(l.id); });
       if (!g.add) { selNodes = new Set(); selLinks = new Set(); }
@@ -2039,7 +2046,7 @@ function openHelp() {
     <li><b>點一下</b>方塊：選取，下方會出現「下一層、同一層、改文字、刪除」按鈕。</li>
     <li><b>點兩下</b>方塊：直接改文字（按 <kbd>Enter</kbd> 完成，<kbd>Shift</kbd>+<kbd>Enter</kbd> 換行）。</li>
     <li><b>拖曳</b>方塊：移動它和底下的分支。按「重新自動排版」可以回到整齊的樣子。</li>
-    <li><b>拖曳空白處</b>（滑鼠）：拉出一個框，<b>圈選</b>框到的方塊和線（按住 <kbd>Shift</kbd> 可以再加選）。</li>
+    <li><b>拖曳空白處</b>（滑鼠）：拉出一個框，<b>圈選</b>框到的方塊和線（按住 <kbd>Shift</kbd> 可以再加選）。左側「⬚ 矩形圈選」按一下可以換成「〰️ 自由圈選」，用畫圈的方式選。</li>
     <li><b>移動整張畫布</b>：按住 <kbd>空白鍵</kbd> 再拖，或按住滑鼠<b>中間滾輪鍵</b>拖；iPad 用手指拖空白處。<b>兩指捏合</b>或滑鼠滾輪：放大縮小。</li>
     <li>方塊右下角的<b>藍色小方塊</b>：拖曳可以改大小。</li>
     <li>方塊旁的 <b>−</b> 圓圈：收合／展開下一層。</li>
