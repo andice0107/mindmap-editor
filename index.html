@@ -8,7 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700&family=LXGW+WenKai+TC:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="app.css?v=8">
+<link rel="stylesheet" href="app.css?v=9">
 </head>
 <body>
 
@@ -41,7 +41,13 @@
     <button class="tb" data-act="ai-guide"><span class="ic">🤝</span><span class="lb">AI協作需知</span></button>
     <button class="tb" data-act="ai-prompt"><span class="ic">📜</span><span class="lb">給AI的提示詞</span></button>
     <button class="tb" data-act="print"><span class="ic">🖨️</span><span class="lb">列印／學習單</span></button>
-    <button class="tb primary" data-act="present"><span class="ic">📺</span><span class="lb">上課投影</span></button>
+    <div class="menu-wrap">
+      <button class="tb primary" data-menu="m-present"><span class="ic">📺</span><span class="lb">上課投影 ▾</span></button>
+      <div class="menu right" id="m-present">
+        <button data-act="present">📺 上課投影（一支一支出現、點「？」看答案）</button>
+        <button data-act="answer">✍️ 學生作答（挖空的格子讓學生自己打答案、檢查對錯）</button>
+      </div>
+    </div>
     <button class="tb" data-act="help"><span class="ic">❓</span><span class="lb">說明</span></button>
   </div>
 </header>
@@ -63,6 +69,7 @@
       <div id="palette-list" class="palette-list"></div>
 
       <h3>🧭 排版</h3>
+      <div id="layout-list" class="layout-list"></div>
       <div class="row2">
         <button class="pbtn" data-act="relayout">🔄 重新自動排版</button>
         <button class="pbtn" data-act="fit">🔍 整張放進畫面</button>
@@ -95,6 +102,7 @@
       <div class="sec-head"><h3 id="node-sec-title">✏️ 方塊設定</h3><button class="link-btn" data-act="deselect">完成 ✕</button></div>
 
       <label class="field">文字內容<textarea id="f-text" rows="3" placeholder="輸入文字，可以換行"></textarea></label>
+      <label class="field">📝 備註（補充說明，畫面上只顯示小圖示，點一下才看到；不會印出來）<textarea id="f-note" rows="2" placeholder="例如：上課時可以問學生…"></textarea></label>
 
       <div class="field">表情符號
         <div id="emoji-list" class="emoji-list"></div>
@@ -263,6 +271,9 @@
       <button id="btn-multi" data-act="multi-mode" title="多選模式">☑️ 多選</button>
       <button id="btn-draw" data-act="draw-mode" title="畫連結線">✏️ 畫線</button>
       <button id="btn-box" data-act="box-mode" title="畫一個膠囊形的框">⬭ 畫框</button>
+      <button id="btn-search" data-act="search" title="搜尋文字 (Ctrl+F)">🔎 搜尋</button>
+      <button id="btn-outline" data-act="outline" title="用條列大綱編輯">📝 大綱</button>
+      <button id="btn-read" data-act="read-mode" title="點方塊就唸出來">🔊 朗讀</button>
     </div>
 
     <div id="zoom-ctl">
@@ -286,6 +297,37 @@
   <button data-act="p-reset">從頭開始</button>
   <button data-act="present-exit" class="danger">✕ 結束投影</button>
 </div>
+<div id="ans-bar" class="hidden">
+  <span id="ans-info">✍️ 點有虛線的格子作答</span>
+  <button data-act="ans-check" class="primary">✅ 檢查答案</button>
+  <button data-act="ans-retry">🔄 重新作答</button>
+  <button data-act="ans-show">👀 看答案</button>
+  <button data-act="ans-exit" class="danger">✕ 結束作答</button>
+</div>
+<div id="search-bar" class="hidden">
+  <input id="search-in" placeholder="輸入要找的字…" autocomplete="off">
+  <span id="search-count">0 / 0</span>
+  <button data-act="search-prev" title="上一個">▲</button>
+  <button data-act="search-next" title="下一個">▼</button>
+  <button data-act="search-selall" title="把找到的方塊全部選起來">全選</button>
+  <button data-act="search-close" title="關閉">✕</button>
+</div>
+<div id="read-bar" class="hidden">
+  <b>🔊 朗讀</b>
+  <span class="rb-hint">點方塊就唸出來</span>
+  <button data-act="read-all">▶ 唸整張</button>
+  <button id="read-pause" data-act="read-pause">⏸ 暫停</button>
+  <button data-act="read-stop">⏹ 停止</button>
+  <label class="rb-rate">速度 <input type="range" id="read-rate" min="0.5" max="2" step="0.1" value="1"> <span id="read-rate-v">1.0x</span></label>
+  <select id="read-voice" title="聲音"></select>
+  <button data-act="read-mode" class="danger">✕</button>
+</div>
+<aside id="outline" class="hidden">
+  <div class="ol-head"><b>📝 大綱模式</b><button data-act="outline" title="關閉">✕</button></div>
+  <p class="hint">一行就是一個方塊。第一行是中心主題；按 <kbd>Tab</kbd> 往內縮一層（變成上一行的下一層），<kbd>Shift</kbd>+<kbd>Tab</kbd> 往外一層。打字後畫布會自動跟著變。</p>
+  <textarea id="outline-text" spellcheck="false"></textarea>
+</aside>
+<div id="note-tip" class="hidden"></div>
 <div id="present-tip" class="hidden">點方塊可以打開下一層；點「？」可以看答案</div>
 
 <div id="modal-root"></div>
@@ -296,8 +338,9 @@
 <input type="file" id="file-img" accept="image/*" hidden>
 
 <script src="templates.js?v=2"></script>
-<script src="app.js?v=11"></script>
+<script src="app.js?v=12"></script>
 <script src="ai.js?v=2"></script>
-<script src="cloud.js?v=2"></script>
+<script src="cloud.js?v=3"></script>
+<script src="features.js?v=1"></script>
 </body>
 </html>

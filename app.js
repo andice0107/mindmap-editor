@@ -86,6 +86,9 @@ let selLink = null;           // 選取的連結線 id
 let view = { x: 0, y: 0, z: 1 };
 let drawMode = false, multiMode = false, boxMode = false;
 let presenting = false, pState = null;
+let readMode = null;
+let ansMode = null;           // 學生作答模式 { answers:{}, checked:false, show:false }
+let spaceDown = false, spaceUsed = false;
 let hist = [], hi = -1;
 const LAY = new Map();        // 文字排版快取（不存檔）
 
@@ -93,7 +96,7 @@ function newProject(name) {
   return { id: uid('p'), name: name || '新的心智圖', rootId: 'root', nodes: {}, links: [], bg: THEMES[uiTheme].bg, grid: true, palette: uiTheme === 'warm' ? 'warm' : 'rainbow', updated: Date.now() };
 }
 function projectData(p) {
-  return { id: p.id, name: p.name, rootId: p.rootId, nodes: p.nodes, links: p.links, bg: p.bg, grid: p.grid, palette: p.palette, updated: p.updated };
+  return { id: p.id, name: p.name, rootId: p.rootId, nodes: p.nodes, links: p.links, bg: p.bg, grid: p.grid, palette: p.palette, layout: p.layout || 'mind', updated: p.updated };
 }
 const N = id => P.nodes[id];
 const root = () => P.nodes[P.rootId];
@@ -266,11 +269,149 @@ function autoLayout(resetOffsets) {
     if (resetOffsets && !isFree(P.nodes[id])) { P.nodes[id].offsetX = 0; P.nodes[id].offsetY = 0; }
   }
   r.x = 0; r.y = 0;
+  GEO.clear(); DECOR.kind = layoutKind();
+  const k = DECOR.kind;
+  if (k === 'org') return layoutOrg();
+  if (k === 'fish') return layoutFish();
+  if (k === 'timeline') return layoutTimeline();
+  if (k === 'right') { layoutHalf(r.children.filter(c => N(c)), 1, true); return; }
   const L = [], R = [];
   r.children.forEach(c => { const n = N(c); if (n) (n.side === 'left' ? L : R).push(c); });
   layoutHalf(L, -1); layoutHalf(R, 1);
 }
-function layoutHalf(ids, dir) {
+/* ---- 其他排版：組織圖（由上往下）、魚骨圖、時間軸 ---- */
+const LAYOUTS = [
+  { id: 'mind', icon: '🧠', name: '心智圖（左右）' }, { id: 'right', icon: '➡️', name: '向右展開' },
+  { id: 'org', icon: '🏛️', name: '組織圖／家族樹' }, { id: 'fish', icon: '🐟', name: '魚骨圖' }, { id: 'timeline', icon: '📅', name: '時間軸' }
+];
+const GEO = new Map();             // 排版時算出的輔助資料（不存檔）
+const DECOR = { kind: 'mind' };    // 魚骨脊椎、時間軸
+function layoutKind() { return (P && P.layout) || 'mind'; }
+const kidsOf = id => { const n = N(id); return !n || n.isCollapsed ? [] : (n.children || []).filter(c => N(c)); };
+function layoutOrg() {
+  const r = root(), vg = 64, hg = 26, W = {}, rowH = [];
+  const sub = id => { const k = kidsOf(id); let s = 0; k.forEach(c => s += sub(c)); s += Math.max(0, k.length - 1) * hg; return (W[id] = Math.max(N(id).width, s)); };
+  sub(r.id);
+  const dep = (id, d) => { rowH[d] = Math.max(rowH[d] || 0, N(id).height); kidsOf(id).forEach(c => dep(c, d + 1)); }; dep(r.id, 0);
+  const rowY = [0]; for (let d = 1; d < rowH.length; d++) rowY[d] = rowY[d - 1] + rowH[d - 1] / 2 + vg + rowH[d] / 2;
+  const place = (id, left, d) => {
+    const n = N(id); n.x = left + W[id] / 2; n.y = rowY[d]; GEO.set(id, { depth: d });
+    const k = kidsOf(id); const tot = k.reduce((s, c) => s + W[c], 0) + Math.max(0, k.length - 1) * hg;
+    let x = n.x - tot / 2; k.forEach(c => { place(c, x, d + 1); x += W[c] + hg; });
+  };
+  place(r.id, -W[r.id] / 2, 0);
+}
+function stackOf(id) { // 一個分支底下所有子孫（依序），含深度
+  const out = []; const walk = (pid, d) => kidsOf(pid).forEach(c => { out.push({ id: c, d }); walk(c, d + 1); }); walk(id, 1); return out;
+}
+function layoutFish() {
+  const r = root(), tops = kidsOf(r.id), gap = 14;
+  const info = tops.map((id, i) => {
+    const st = stackOf(id), n = N(id);
+    const sh = st.reduce((s, e) => s + N(e.id).height + gap, 0);
+    return { id, sgn: i % 2 === 0 ? -1 : 1, st, sh, n };
+  });
+  const D = Math.max(110, ...info.map(o => o.n.height / 2 + o.sh + 36));
+  const S = Math.round(D * 0.55);
+  let cursor = -(r.width / 2 + 40), leftMost = cursor;
+  for (let j = 0; j < info.length; j += 2) {
+    const col = info.slice(j, j + 2);
+    const xj = cursor - S;
+    let L = xj;
+    col.forEach(o => {
+      const n = o.n; n.x = xj; n.y = o.sgn * D; GEO.set(o.id, { depth: 1, sgn: o.sgn });
+      const ry = D - n.height / 2; // 骨頭在方塊邊緣的 y
+      let y = ry - 18;
+      const lastAt = {};
+      o.st.forEach(e => {
+        const c = N(e.id), cy = y - c.height / 2;
+        const frac = 1 - cy / ry, ribX = xj + S * frac;
+        if (e.d === 1) { c.x = ribX - 18 - c.width / 2; }
+        else { const p = N(c.parentId); c.x = (p.x - p.width / 2 + 14) - 10 - c.width / 2; }
+        c.y = o.sgn * cy; GEO.set(e.id, { depth: e.d + 1, sgn: o.sgn, ribX: e.d === 1 ? ribX : null });
+        y -= c.height + gap;
+        L = Math.min(L, c.x - c.width / 2);
+      });
+      L = Math.min(L, xj - n.width / 2);
+    });
+    cursor = L - 34; leftMost = Math.min(leftMost, xj - 30);
+  }
+  Object.assign(DECOR, { S, D, spineL: leftMost, spineR: -(r.width / 2) });
+}
+function layoutTimeline() {
+  const r = root(), tops = kidsOf(r.id), gap = 16, A = 54;
+  let cursor = r.width / 2 + 60;
+  tops.forEach((id, i) => {
+    const n = N(id), sgn = i % 2 === 0 ? -1 : 1, st = stackOf(id);
+    const colW = Math.max(n.width, ...st.map(e => N(e.id).width + (e.d - 1) * 18));
+    n.x = cursor + colW / 2; n.y = sgn * (A + n.height / 2); GEO.set(id, { depth: 1, sgn });
+    let y = A + n.height + gap + 6;
+    st.forEach(e => { const c = N(e.id); c.x = n.x + (e.d - 1) * 18; c.y = sgn * (y + c.height / 2); GEO.set(e.id, { depth: e.d + 1, sgn }); y += c.height + gap; });
+    cursor += colW + 36;
+  });
+  Object.assign(DECOR, { axisL: r.width / 2, axisR: cursor + 10, ticks: tops.map(id => N(id).x) });
+}
+// 排版專用的連線（回傳 null 表示用一般心智圖的線）
+function customGeo(p, c, type) {
+  const k = layoutKind(); if (k === 'mind' || k === 'right') return null;
+  const px = PX(p), py = PY(p), cx = PX(c), cy = PY(c), g = GEO.get(c.id) || {};
+  if (k === 'org') {
+    const a = { x: px, y: py + p.height / 2 }, b = { x: cx, y: cy - c.height / 2 };
+    if (b.y < a.y) { a.y = py - p.height / 2; b.y = cy + c.height / 2; }
+    const my = (a.y + b.y) / 2;
+    const d = type === 'straight' ? `M${a.x},${a.y} L${b.x},${b.y}` : type === 'curve' ? `M${a.x},${a.y} C${a.x},${my} ${b.x},${my} ${b.x},${b.y}` : `M${a.x},${a.y} L${a.x},${my} L${b.x},${my} L${b.x},${b.y}`;
+    return { a, b, d };
+  }
+  const sgn = g.sgn || (cy < 0 ? -1 : 1);
+  if (k === 'fish') {
+    if (p.id === P.rootId) { const a = { x: cx + (DECOR.S || 60), y: 0 }, b = { x: cx, y: cy - sgn * c.height / 2 }; return { a, b, d: `M${a.x},${a.y} L${b.x},${b.y}` }; }
+    if (p.parentId === P.rootId) {
+      const ry = Math.abs(py) - p.height / 2, frac = 1 - Math.abs(cy) / Math.max(1, ry), ribX = px + (DECOR.S || 60) * frac;
+      const a = { x: ribX, y: cy }, b = { x: cx + c.width / 2, y: cy }; return { a, b, d: `M${a.x},${a.y} L${b.x},${b.y}` };
+    }
+    const a = { x: px - p.width / 2 + 14, y: py - sgn * p.height / 2 }, b = { x: cx + c.width / 2, y: cy };
+    return { a, b, d: `M${a.x},${a.y} L${a.x},${b.y} L${b.x},${b.y}` };
+  }
+  if (k === 'timeline') {
+    if (p.id === P.rootId) { const a = { x: cx, y: 0 }, b = { x: cx, y: cy - sgn * c.height / 2 }; return { a, b, d: `M${a.x},${a.y} L${b.x},${b.y}` }; }
+    const a = { x: px - p.width / 2 + 12, y: py + sgn * p.height / 2 }, b = { x: cx - c.width / 2, y: cy };
+    if (Math.abs(cx - px) < 4) { const a2 = { x: px, y: py + sgn * p.height / 2 }, b2 = { x: cx, y: cy - sgn * c.height / 2 }; return { a: a2, b: b2, d: `M${a2.x},${a2.y} L${b2.x},${b2.y}` }; }
+    return { a, b, d: `M${a.x},${a.y} L${a.x},${b.y} L${b.x},${b.y}` };
+  }
+  return null;
+}
+function decorSVG(opts = {}) {
+  const k = layoutKind(), r = root(); if (!r) return '';
+  const col = opts.mono ? '#334155' : normHex(r.lineColor || '#475569'), w = (r.lineWidth || 3) + 2;
+  if (k === 'fish' && DECOR.spineL != null && kidsOf(r.id).length) {
+    const L = DECOR.spineL, R = PX(r) - r.width / 2;
+    return `<path d="M${L},${PY(r)} L${R},${PY(r)}" stroke="${col}" stroke-width="${w + 2}" stroke-linecap="round" fill="none" pointer-events="none"/>` +
+      `<path d="M${L},${PY(r)} l-26,-22 M${L},${PY(r)} l-26,22" stroke="${col}" stroke-width="${w}" stroke-linecap="round" fill="none" pointer-events="none"/>`;
+  }
+  if (k === 'timeline' && kidsOf(r.id).length) {
+    const L = PX(r) + r.width / 2, R = Math.max(...kidsOf(r.id).map(id => PX(N(id)) + N(id).width / 2)) + 40, y = PY(r);
+    let s = `<path d="M${L},${y} L${R},${y}" stroke="${col}" stroke-width="${w + 1}" stroke-linecap="round" fill="none" pointer-events="none"/><path d="M${R - 16},${y - 12} L${R + 4},${y} L${R - 16},${y + 12}" fill="none" stroke="${col}" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"/>`;
+    kidsOf(r.id).forEach(id => { s += `<circle cx="${PX(N(id))}" cy="${y}" r="${w + 4}" fill="${normHex(N(id).borderColor || col)}" stroke="#fff" stroke-width="2" pointer-events="none"/>`; });
+    return s;
+  }
+  return '';
+}
+// 收合按鈕的位置
+function togglePos(n) {
+  const k = layoutKind(), x = PX(n), y = PY(n);
+  if (n.id === P.rootId && k !== 'org') return null;
+  if (k === 'org') return { x, y: y + n.height / 2 + 13 };
+  if (k === 'fish') return { x: x - n.width / 2 - 13, y };
+  if (k === 'timeline') { const g = GEO.get(n.id) || {}; return { x: x + n.width / 2 + 13, y }; }
+  const dir = k === 'right' ? 1 : (n.side === 'left' ? -1 : 1);
+  return { x: x + dir * (n.width / 2 + 13), y };
+}
+function setLayout(k) {
+  if (!P || layoutKind() === k) return;
+  P.layout = k; autoLayout(true); render(); commit(); fitView(true); syncPanel();
+  toast(`已換成「${LAYOUTS.find(x => x.id === k).name}」排版（按復原可以換回來）`);
+}
+function layoutHalf(ids, dir, keepSide) {
   const vg = 22, hg = 64, r = root();
   const H = {};
   const sub = id => {
@@ -285,7 +426,7 @@ function layoutHalf(ids, dir) {
   let y = -total / 2;
   const place = (id, edgeX, top) => {
     const n = N(id);
-    n.side = dir < 0 ? 'left' : 'right';
+    if (!keepSide) n.side = dir < 0 ? 'left' : 'right';
     n.x = edgeX + dir * n.width / 2; n.y = top + H[id] / 2;
     if (n.isCollapsed) return;
     const kids = (n.children || []).filter(c => N(c));
@@ -325,13 +466,16 @@ function tlineStyle(p, c) { // 分支連線的樣式：線自己的設定優先�
   return { color: il.color || p.lineColor, width: il.width || p.lineWidth || 2, dash: il.dash || p.lineStyle, type: il.type || p.lineType, arrowEnd: il.arrowEnd ?? p.arrowEnd, label: il.label || '' };
 }
 function treeEnds(p, c) {
+  const cg = customGeo(p, c, 'elbow');
+  if (cg) return { sx: cg.a.x, py: cg.a.y, ex: cg.b.x, cy: cg.b.y, left: false };
   const px = PX(p), py = PY(p), cx = PX(c), cy = PY(c);
   const left = cx < px;
   return { sx: px + (left ? -1 : 1) * p.width / 2, ex: cx + (left ? 1 : -1) * c.width / 2, py, cy, left };
 }
 function treePath(p, c, type) {
-  const { sx, ex, py, cy, left } = treeEnds(p, c);
   type = type || p.lineType;
+  const cg = customGeo(p, c, type); if (cg) return cg.d;
+  const { sx, ex, py, cy, left } = treeEnds(p, c);
   if (type === 'straight') return `M${sx},${py} L${ex},${cy}`;
   if (type === 'elbow') { const mx = (sx + ex) / 2; return `M${sx},${py} L${mx},${py} L${mx},${cy} L${ex},${cy}`; }
   const off = Math.abs(ex - sx) * 0.55, d = left ? -1 : 1;
@@ -381,7 +525,7 @@ function zhuyinSVG(it, L, color) {
 function buildSVG(opts = {}) {
   const vis = visibleSet();
   const markers = new Set();
-  let lines = '', links = '', nodes = '', labels = '';
+  let lines = opts.only ? '' : decorSVG(opts), links = '', nodes = '', labels = '';
   const blankIds = opts.worksheet || null;
   // 樹狀連線
   for (const id of vis) {
@@ -448,12 +592,13 @@ function buildSVG(opts = {}) {
     const ty = top + b.imgH + b.gap + b.L.h / 2;
     const isBlankWs = blankIds && blankIds.has(id);
     const pres = presenting && pState && n.blank && !pState.revealed.has(id);
-    if (pres) {
+    if (ansMode && n.blank && !ansMode.show) { /* 作答模式：在下面畫答案格 */ }
+    else if (pres) {
       inner += `<text x="${x}" y="${ty}" font-size="${Math.max(24, (n.fontSize || 16) * 1.4)}" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="${fcol}" font-family='${FONT_STACK.sans}'>？</text>`;
     } else if (!isBlankWs && b.hasText) {
       const ff = FONT_STACK[fontKey(n.fontFamily)];
       const fw = n.isBold ? 700 : 400, fst = n.isItalic ? 'italic' : 'normal';
-      const op = (!opts.exportMode && n.blank) ? ' opacity="0.5"' : '';
+      const op = (!opts.exportMode && n.blank && !ansMode) ? ' opacity="0.5"' : '';
       inner += `<g font-family='${ff}' font-weight="${fw}" font-style="${fst}" fill="${fcol}"${op}>`;
       b.L.items.forEach(it => {
         if (it.ul) { inner += `<line x1="${x + it.x1}" x2="${x + it.x2}" y1="${ty + it.y}" y2="${ty + it.y}" stroke="${fcol}" stroke-width="${Math.max(1, b.L.fs / 14)}"/>`; return; }
@@ -463,24 +608,27 @@ function buildSVG(opts = {}) {
       });
       inner += '</g>';
     }
-    if (!opts.exportMode && n.blank && !presenting) {
+    if (!opts.exportMode && n.blank && !presenting && !ansMode) {
       inner += `<g pointer-events="none"><rect x="${x + w / 2 - 40}" y="${y - h / 2 - 12}" width="44" height="22" rx="11" fill="#f59e0b"/><text x="${x + w / 2 - 18}" y="${y - h / 2 - 1}" font-size="12" font-weight="700" fill="#fff" text-anchor="middle" dominant-baseline="central" font-family='${FONT_STACK.sans}'>挖空</text></g>`;
     }
     // 收合按鈕
     const kids = (n.children || []).filter(c => N(c));
-    if (!opts.exportMode && kids.length && !presenting) {
-      const dir = n.id === P.rootId ? 0 : (n.side === 'left' ? -1 : 1);
-      if (dir) {
-        const bx = x + dir * (w / 2 + 13), r = 11;
-        inner += `<g data-toggle="${id}" class="hit"><circle cx="${bx}" cy="${y}" r="${r + 6}" fill="transparent"/><circle cx="${bx}" cy="${y}" r="${r}" fill="#fff" stroke="${n.lineColor}" stroke-width="2"/>` +
-          `<text x="${bx}" y="${y}" font-size="${n.isCollapsed ? 12 : 16}" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="${n.lineColor}" font-family='${FONT_STACK.sans}'>${n.isCollapsed ? kids.length + descendants(id).length - kids.length : '−'}</text></g>`;
-      }
+    const tp = togglePos(n);
+    if (!opts.exportMode && kids.length && !presenting && !ansMode && tp) {
+      const bx = tp.x, by = tp.y, r = 11;
+      inner += `<g data-toggle="${id}" class="hit"><circle cx="${bx}" cy="${by}" r="${r + 6}" fill="transparent"/><circle cx="${bx}" cy="${by}" r="${r}" fill="#fff" stroke="${n.lineColor}" stroke-width="2"/>` +
+        `<text x="${bx}" y="${by}" font-size="${n.isCollapsed ? 12 : 16}" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="${n.lineColor}" font-family='${FONT_STACK.sans}'>${n.isCollapsed ? kids.length + descendants(id).length - kids.length : '−'}</text></g>`;
     }
-    if (presenting && pState && kids.some(c => !pState.shown.has(c))) {
-      const dir = n.side === 'left' ? -1 : 1;
-      const bx = x + dir * (w / 2 + 14);
-      inner += `<g pointer-events="none"><circle cx="${bx}" cy="${y}" r="11" fill="${n.lineColor}"/><text x="${bx}" y="${y}" font-size="14" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="#fff" font-family='${FONT_STACK.sans}'>+</text></g>`;
+    if (presenting && pState && kids.some(c => !pState.shown.has(c)) && tp) {
+      inner += `<g pointer-events="none"><circle cx="${tp.x}" cy="${tp.y}" r="11" fill="${n.lineColor}"/><text x="${tp.x}" y="${tp.y}" font-size="14" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="#fff" font-family='${FONT_STACK.sans}'>+</text></g>`;
     }
+    // 備註小圖示
+    if (!opts.exportMode && n.note && String(n.note).trim()) {
+      const nx = x - w / 2 + 2, ny = y - h / 2 + 2;
+      inner += `<g data-note="${id}" class="hit note-badge"><circle cx="${nx}" cy="${ny}" r="15" fill="transparent"/><circle cx="${nx}" cy="${ny}" r="11" fill="#fde68a" stroke="#d97706" stroke-width="1.5"/><text x="${nx}" y="${ny + 1}" font-size="12" text-anchor="middle" dominant-baseline="central">📝</text></g>`;
+    }
+    // 學生作答
+    if (ansMode && n.blank && !opts.exportMode) inner += ansNodeSVG(n, x, y, w, h, b, ty, fcol);
     nodes += `<g data-node="${id}" class="node">${shape}${inner}</g>`;
   }
   let defs = '';
@@ -566,7 +714,7 @@ function requestRender() { if (rafPending) return; rafPending = true; requestAni
 function layoutAndRender(reset) { autoLayout(!!reset); render(); }
 
 function uiLayer(vis) {
-  if (presenting) return '';
+  if (presenting || ansMode) { let s = ''; if (readMode && readMode.cur && N(readMode.cur) && vis.has(readMode.cur)) { const q = nodeRect(N(readMode.cur)), pad = 10 / view.z; s += `<rect x="${q.x - pad}" y="${q.y - pad}" width="${q.w + pad * 2}" height="${q.h + pad * 2}" rx="${14 / view.z}" fill="none" stroke="#10b981" stroke-width="${4 / view.z}" pointer-events="none"/>`; } return s; }
   let s = '';
   const z = view.z;
   selNodes.forEach(id => {
@@ -633,6 +781,12 @@ function uiLayer(vis) {
     if (n) { const r = nodeRect(n), fs = 13 / z, t = `寬 ${Math.round(n.width)} × 高 ${Math.round(n.height)}`;
       s += `<g pointer-events="none"><rect x="${r.x + r.w + 12 / z}" y="${r.y + r.h + 10 / z}" width="${t.length * fs * 0.62 + 16 / z}" height="${24 / z}" rx="${6 / z}" fill="#1e293b"/><text x="${r.x + r.w + 20 / z}" y="${r.y + r.h + 22 / z}" font-size="${fs}" fill="#fff" dominant-baseline="central">${t}</text></g>`; }
   }
+  if (gesture && gesture.type === 'marquee' && gesture.rect) {
+    const b = gesture.rect;
+    s += `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" fill="#4f46e514" stroke="#4f46e5" stroke-width="${1.5 / z}" stroke-dasharray="${6 / z},${4 / z}" pointer-events="none"/>`;
+  }
+  (typeof searchHL === 'function') && (s += searchHL(vis, z));
+  if (readMode && readMode.cur && N(readMode.cur) && vis.has(readMode.cur)) { const q = nodeRect(N(readMode.cur)), pad = 10 / z; s += `<rect x="${q.x - pad}" y="${q.y - pad}" width="${q.w + pad * 2}" height="${q.h + pad * 2}" rx="${14 / z}" fill="none" stroke="#10b981" stroke-width="${4 / z}" pointer-events="none"/>`; }
   if (gesture && gesture.type === 'box' && gesture.preview) {
     const b = gesture.preview;
     s += `<rect x="${b.x}" y="${b.y}" width="${b.w}" height="${b.h}" rx="${b.h / 2}" fill="#4f46e522" stroke="#4f46e5" stroke-width="${3 / z}" stroke-dasharray="${8 / z},${6 / z}" pointer-events="none"/>`;
@@ -979,6 +1133,7 @@ let gesture = null;
 let lastTap = { id: null, t: 0 };
 
 function hitInfo(target) {
+  const nt = target.closest('[data-note]'); if (nt) return { kind: 'note', id: nt.dataset.note };
   const h = target.closest('[data-handle]'); if (h) return { kind: 'handle', key: h.dataset.handle };
   const rz = target.closest('[data-resize]'); if (rz) return { kind: 'resize', id: rz.dataset.resize };
   const tg = target.closest('[data-toggle]'); if (tg) return { kind: 'toggle', id: tg.dataset.toggle };
@@ -1002,7 +1157,8 @@ function nodeAt(wx, wy, margin = 0, exclude) {
 const SNAP = () => 28 / view.z;
 
 svg.addEventListener('pointerdown', e => {
-  if (e.button > 0 && e.pointerType === 'mouse') return;
+  if (e.pointerType === 'mouse' && e.button === 2) return;
+  if (e.pointerType === 'mouse' && e.button === 1) e.preventDefault();
   closeMenus();
   if (editing) finishEdit();
   svg.setPointerCapture(e.pointerId);
@@ -1020,7 +1176,9 @@ svg.addEventListener('pointerdown', e => {
   }
   const base = { sx: e.clientX, sy: e.clientY, moved: false, hit, w0: w, pid: e.pointerId, shift: e.shiftKey || e.ctrlKey || e.metaKey };
 
-  if (presenting) { gesture = { ...base, type: 'pan', vx: view.x, vy: view.y }; return; }
+  if (presenting || ansMode) { gesture = { ...base, type: 'pan', vx: view.x, vy: view.y }; return; }
+  if (spaceDown || (e.pointerType === 'mouse' && e.button === 1)) { spaceUsed = true; svg.classList.add('grabbing'); gesture = { ...base, type: 'pan', vx: view.x, vy: view.y }; return; }
+  if (hit.kind === 'note') { gesture = { ...base, type: 'note' }; return; }
 
   if (hit.kind === 'handle' && selLink) {
     const l = P.links.find(k => k.id === selLink);
@@ -1044,7 +1202,8 @@ svg.addEventListener('pointerdown', e => {
     return;
   }
   if (hit.kind === 'link') { gesture = { ...base, type: 'link', id: hit.id }; return; }
-  gesture = { ...base, type: 'pan', vx: view.x, vy: view.y };
+  if (e.pointerType === 'touch') { gesture = { ...base, type: 'pan', vx: view.x, vy: view.y }; return; }
+  gesture = { ...base, type: 'marquee', add: base.shift || multiMode };
 });
 
 let longTimer = null, lastPointerWorld = null;
@@ -1060,6 +1219,8 @@ svg.addEventListener('pointermove', e => {
   const w = toWorld(e.clientX, e.clientY);
   switch (gesture.type) {
     case 'pan': view.x = gesture.vx + dx; view.y = gesture.vy + dy; applyView(); break;
+    case 'marquee': gesture.rect = { x: Math.min(gesture.w0.x, w.x), y: Math.min(gesture.w0.y, w.y), w: Math.abs(w.x - gesture.w0.x), h: Math.abs(w.y - gesture.w0.y) }; requestRender(); break;
+    case 'note': break;
     case 'node': {
       if (!gesture.dragIds) {
         if (!selNodes.has(gesture.id)) { selLinks.clear(), selNodes = new Set([gesture.id]); selLink = null; syncPanel(); }
@@ -1165,8 +1326,26 @@ function endPointer(e) {
   const g = gesture; gesture = null;
   const w = toWorld(e.clientX, e.clientY);
   if (e.type === 'pointercancel') { render(); return; }
-  if (presenting) { if (!g.moved) presentTap(g.hit); return; }
+  svg.classList.remove('grabbing');
+  if (!g.moved && g.hit.kind === 'note') { showNote(g.hit.id); return; }
+  if (presenting) { if (!g.moved) { presentTap(g.hit); if (readMode && g.hit.kind === 'node') readNodes([g.hit.id]); } return; }
+  if (ansMode) { if (!g.moved) ansTap(g.hit); return; }
+  if (readMode && !g.moved && g.hit.kind === 'node') readNodes([g.hit.id]);
   switch (g.type) {
+    case 'marquee': {
+      if (!g.moved || !g.rect) { if (selNodes.size || selLink || selLinks.size) { (selNodes.clear(), selLinks.clear()); selLink = null; render(); syncPanel(); } break; }
+      const R = g.rect, inR = p => p.x >= R.x && p.x <= R.x + R.w && p.y >= R.y && p.y <= R.y + R.h;
+      const hitN = new Set(), vis = visibleSet();
+      vis.forEach(id => { const q = nodeRect(N(id)); if (q.x < R.x + R.w && q.x + q.w > R.x && q.y < R.y + R.h && q.y + q.h > R.y) hitN.add(id); });
+      const hitL = new Set();
+      P.links.forEach(l => { if ((l.a.node && !vis.has(l.a.node)) || (l.b.node && !vis.has(l.b.node))) return; const gg = linkGeom(l); if ((inR(gg.A) || hitN.has(l.a.node)) && (inR(gg.B) || hitN.has(l.b.node)) && (inR(gg.A) || inR(gg.B) || inR(gg.M))) hitL.add(l.id); });
+      if (!g.add) { selNodes = new Set(); selLinks = new Set(); }
+      if (selLink) { selLinks.add(selLink); selLink = null; }
+      hitN.forEach(id => selNodes.add(id)); hitL.forEach(id => selLinks.add(id));
+      render(); syncPanel();
+      if (hitN.size || hitL.size) toast(`圈選了 ${hitN.size} 個方塊${hitL.size ? `、${hitL.size} 條線` : ''}`);
+      break;
+    }
     case 'pan':
       if (!g.moved) { if (selNodes.size || selLink || selLinks.size) { (selNodes.clear(), selLinks.clear()); selLink = null; render(); syncPanel(); } }
       break;
@@ -1272,6 +1451,9 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'Escape') exitPresent();
     return;
   }
+  if (ansMode) { if (e.key === 'Escape') exitAnswer(); return; }
+  if (e.key === ' ' || e.code === 'Space') { e.preventDefault(); if (!e.repeat) { spaceDown = true; spaceUsed = false; svg.classList.add('grab'); } return; }
+  if (mod && e.key.toLowerCase() === 'f') { e.preventDefault(); openSearch(); return; }
   if (mod && e.key.toLowerCase() === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && e.key.toLowerCase() === 'y') { e.preventDefault(); redo(); return; }
   if (mod && e.key.toLowerCase() === 's') { e.preventDefault(); saveNow(); exportJSON(); return; }
@@ -1280,15 +1462,25 @@ document.addEventListener('keydown', e => {
   closeCtx();
   if (mod && e.key.toLowerCase() === 'c') { if (selNodes.size) { e.preventDefault(); copySel(); } return; }
   if (mod && e.key.toLowerCase() === 'x') { if (selNodes.size) { e.preventDefault(); cutSel(); } return; }
-  if (mod && e.key.toLowerCase() === 'v') { e.preventDefault(); pasteClip(one, one ? null : lastPointerWorld); return; }
+  if (mod && e.key.toLowerCase() === 'v') { PASTE.pending = { one, at: lastPointerWorld }; setTimeout(() => { if (PASTE.pending) { const q = PASTE.pending; PASTE.pending = null; pasteClip(q.one, q.one ? null : q.at); } }, 120); return; }
   if (mod && e.key.toLowerCase() === 'd') { e.preventDefault(); duplicateSel(); return; }
   if (mod && e.key.toLowerCase() === 'a') { e.preventDefault(); selectAll(); return; }
   if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && one) { e.preventDefault(); moveSibling(one, e.key === 'ArrowUp' ? -1 : 1); return; }
   if (e.key === 'Tab' && one) { e.preventDefault(); addChild(one); }
   else if (e.key === 'Enter' && one) { e.preventDefault(); addSibling(one); }
-  else if ((e.key === 'F2' || e.key === ' ') && one) { e.preventDefault(); startEdit(one); }
+  else if (e.key === 'F2' && one) { e.preventDefault(); startEdit(one); }
   else if ((e.key === 'Delete' || e.key === 'Backspace') && (selNodes.size || selLink || selLinks.size)) { e.preventDefault(); deleteSelected(); }
 });
+
+document.addEventListener('keyup', e => {
+  if (e.key !== ' ' && e.code !== 'Space') return;
+  if (!spaceDown) return;
+  spaceDown = false; svg.classList.remove('grab', 'grabbing');
+  const tag = (e.target.tagName || '').toLowerCase();
+  if (tag === 'input' || tag === 'textarea' || tag === 'select' || $('.modal-back') || presenting || ansMode) return;
+  if (!spaceUsed && selNodes.size === 1) startEdit([...selNodes][0]); // 只按一下空白鍵：改文字（跟以前一樣）
+});
+window.addEventListener('blur', () => { spaceDown = false; svg.classList.remove('grab', 'grabbing'); });
 
 /* ---------------- 右側(左側)設定面板 ---------------- */
 function primary() { return selNodes.size ? N([...selNodes][0]) : null; }
@@ -1316,6 +1508,7 @@ function syncPanel() {
   if (n) {
     $('#node-sec-title').textContent = selNodes.size > 1 ? `✏️ 一次設定 ${selNodes.size} 個方塊` : '✏️ 方塊設定';
     $('#f-text').value = n.text;
+    $('#f-note').value = n.note || '';
     $('#f-text').disabled = selNodes.size > 1;
     $$('#sec-node [data-k]').forEach(el => {
       const k = el.dataset.k;
@@ -1344,6 +1537,7 @@ function syncPanel() {
   }
   renderPalettes();
   $('#canvas-bg').value = normHex(P.bg || '#f8fafc');
+  $('#layout-list').innerHTML = LAYOUTS.map(L => `<button class="${L.id === layoutKind() ? 'on' : ''}" data-layout="${L.id}">${L.icon}<br>${L.name}</button>`).join('');
   $$('#seg-grid button').forEach(b => b.classList.toggle('on', b.dataset.grid === gridMode()));
   updateChrome();
 }
@@ -1367,6 +1561,7 @@ function setStyle(k, v) {
 }
 $('#panel').addEventListener('input', e => {
   const el = e.target;
+  if (el.id === 'f-note') { eachSel(n => { n.note = el.value; }); render(); commitLater(); return; }
   if (el.id === 'f-text') { eachSel(n => { n.text = el.value; n.zyOverride = ''; }); autoLayout(false); render(); commitLater(); return; }
   if (el.id === 'f-tline-label') { treeSel().forEach(c => { c.inLine = { ...(c.inLine || {}), label: el.value }; }); render(); commitLater(); return; }
   if (el.dataset.tk && (el.type === 'range' || el.type === 'color')) { treeSel().forEach(c => { c.inLine = { ...(c.inLine || {}), [el.dataset.tk]: el.dataset.num ? +el.value : el.value }; }); render(); commitLater(); return; }
@@ -1423,6 +1618,7 @@ $('#file-img').addEventListener('change', e => {
 });
 
 /* ---------------- 按鈕動作 ---------------- */
+const PASTE = { pending: null };
 const ACTIONS = {
   undo, redo,
   'new-canvas': openTemplatePicker,
@@ -1562,7 +1758,7 @@ function openTemplatePicker() {
     $$('[data-tpl]', m).forEach(b => b.onclick = () => {
       const t = MM_TEMPLATES.find(x => x.id === b.dataset.tpl);
       const nm = $('#tpl-name', m).value.trim();
-      const p = buildFromTree(t.tree); if (nm) p.name = nm.slice(0, 60);
+      const p = buildFromTree(t.tree); if (nm) p.name = nm.slice(0, 60); if (t.layout) p.layout = t.layout;
       closeModal(); addProject(p); toast(`已開啟「${t.name}」範本`);
     });
   });
@@ -1843,7 +2039,8 @@ function openHelp() {
     <li><b>點一下</b>方塊：選取，下方會出現「下一層、同一層、改文字、刪除」按鈕。</li>
     <li><b>點兩下</b>方塊：直接改文字（按 <kbd>Enter</kbd> 完成，<kbd>Shift</kbd>+<kbd>Enter</kbd> 換行）。</li>
     <li><b>拖曳</b>方塊：移動它和底下的分支。按「重新自動排版」可以回到整齊的樣子。</li>
-    <li><b>拖曳空白處</b>：移動整張畫布；<b>兩指捏合</b>或滑鼠滾輪：放大縮小。</li>
+    <li><b>拖曳空白處</b>（滑鼠）：拉出一個框，<b>圈選</b>框到的方塊和線（按住 <kbd>Shift</kbd> 可以再加選）。</li>
+    <li><b>移動整張畫布</b>：按住 <kbd>空白鍵</kbd> 再拖，或按住滑鼠<b>中間滾輪鍵</b>拖；iPad 用手指拖空白處。<b>兩指捏合</b>或滑鼠滾輪：放大縮小。</li>
     <li>方塊右下角的<b>藍色小方塊</b>：拖曳可以改大小。</li>
     <li>方塊旁的 <b>−</b> 圓圈：收合／展開下一層。</li>
   </ul>
@@ -1861,7 +2058,15 @@ function openHelp() {
   <h3>上課好用</h3><ul>
     <li><b>📺 上課投影</b>：畫面放大，一支一支（或一層一層）出現；點方塊可以打開下一層，勾了「挖空」的方塊會顯示「？」，點一下才看到答案。鍵盤 → 下一步、← 上一步。</li>
     <li><b>🖨️ 列印／學習單</b>：A4、A3 都可以，選「挖空」就變成學生填寫用的學習單。</li>
-    <li>方塊設定裡可以加<b>表情符號、圖片、注音</b>；注音的破音字可以自己改。</li>
+    <li>方塊設定裡可以加<b>表情符號、圖片、注音、📝 備註</b>；有備註的方塊會出現 📝，滑鼠移上去或點一下就看得到。</li>
+    <li><b>✍️ 學生作答</b>（上方「📺 上課投影」選單裡）：勾了「挖空」的方塊會變成作答格，學生點格子寫答案，按「✅ 對答案」就會打勾打叉。答案有好幾種寫法時，在方塊文字裡用 <kbd>|</kbd> 分開，例如「台北|臺北」。</li>
+    <li><b>🔊 朗讀</b>（右下角）：打開後點方塊就唸出來，也可以「唸整張」；可以暫停、繼續，速度 0.5～2 倍。</li>
+    <li>可以直接<b>貼上（Ctrl+V）或拖進圖片</b>，會變成一個圖片方塊。</li>
+  </ul>
+  <h3>排版、搜尋、大綱</h3><ul>
+    <li>右邊「排版」可以換成：心智圖（左右）、向右展開、<b>組織圖／家族樹</b>（由上往下）、<b>魚骨圖</b>、<b>時間軸</b>。</li>
+    <li><b>🔎 搜尋</b>（<kbd>Ctrl</kbd>+<kbd>F</kbd>）：找文字，<kbd>Enter</kbd> 跳下一個；「全選找到的」可以一次改樣式。</li>
+    <li><b>📋 大綱</b>（右下角）：用文字一行一行打，按 <kbd>Tab</kbd> 變下一層、<kbd>Shift</kbd>+<kbd>Tab</kbd> 回上一層，心智圖會跟著變。</li>
   </ul>
   <h3>存檔</h3><ul>
     <li>畫的東西會<b>自動保存在這台裝置的瀏覽器</b>，關掉再打開還在。</li>
@@ -1870,6 +2075,8 @@ function openHelp() {
   <h3>鍵盤快速鍵（電腦）</h3><ul>
     <li><kbd>Tab</kbd> 新增下一層、<kbd>Enter</kbd> 新增同一層、<kbd>Delete</kbd> 刪除、<kbd>Ctrl</kbd>+<kbd>Z</kbd> 復原、<kbd>Ctrl</kbd>+<kbd>Y</kbd> 重做</li>
     <li>按住 <kbd>Ctrl</kbd> 或 <kbd>Shift</kbd> 點方塊可以多選；平板請用左上角「☑️ 多選」。</li>
+    <li>選一個方塊後按 <kbd>F2</kbd> 或 <kbd>空白鍵</kbd>（按一下放開）就能改文字。</li>
+    <li>雲端存檔清單裡每張畫布都有「🕘 舊版本」，可以找回以前存過的樣子（會另開新分頁，不蓋掉現在的）。</li>
   </ul></div>
   <div class="actions"><button class="btn primary" data-x>知道了</button></div>`);
 }
@@ -2160,7 +2367,7 @@ init();
 (function () {
   const ov = document.createElement('div');
   ov.id = 'drop-ov';
-  ov.innerHTML = '<div class="drop-box"><div style="font-size:56px">📂</div><b>放開滑鼠，就會開成新的畫布分頁</b><span>可以放心智圖工具存的 .json 檔，或 AI 給的 .md／.txt 檔；一次可以拖好幾個</span></div>';
+  ov.innerHTML = '<div class="drop-box"><div style="font-size:56px">📂</div><b>放開滑鼠，就會開成新的畫布分頁</b><span>可以放心智圖工具存的 .json 檔，或 AI 給的 .md／.txt 檔；圖片會變成圖片方塊；一次可以拖好幾個</span></div>';
   document.body.appendChild(ov);
   let depth = 0;
   const hasFiles = e => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
@@ -2170,9 +2377,11 @@ init();
   window.addEventListener('drop', e => {
     if (!hasFiles(e)) return;
     e.preventDefault(); depth = 0; ov.classList.remove('on');
-    if (presenting) { toast('請先離開上課投影，再拖檔案進來', 'warn'); return; }
+    if (presenting || ansMode) { toast('請先離開上課投影／學生作答，再拖檔案進來', 'warn'); return; }
+    const imgs = [...e.dataTransfer.files].filter(f => /^image\//.test(f.type));
+    if (imgs.length && typeof addImageFiles === 'function') addImageFiles(imgs, toWorld(e.clientX, e.clientY));
     const files = [...e.dataTransfer.files].filter(f => /\.(json|md|markdown|txt)$/i.test(f.name));
-    if (!files.length) { toast('只能拖心智圖的 .json 檔（或 AI 給的 .md／.txt 檔）', 'warn'); return; }
+    if (!files.length) { if (!imgs.length) toast('只能拖心智圖的 .json 檔、AI 給的 .md／.txt 檔，或圖片', 'warn'); return; }
     let ok = 0, bad = [];
     const next = i => {
       if (i >= files.length) {
