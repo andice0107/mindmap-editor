@@ -17,7 +17,8 @@ const AI_NODE_FIELDS = {
   writingMode: v => v === 'vertical' ? 'vertical' : 'horizontal',
   fontSize: v => { const n = +v; return n >= 8 && n <= 80 ? n : undefined; },
   shape: v => ['rounded-rect', 'rect', 'capsule', 'ellipse', 'none'].includes(v) ? v : undefined,
-  fontFamily: v => ['sans', 'kai', 'serif'].includes(v) ? v : undefined
+  fontFamily: v => ['sans', 'kai', 'serif'].includes(v) ? v : undefined,
+  note: v => typeof v === 'string' ? v.slice(0, 2000) : undefined
 };
 const AI_COLOR_FIELDS = ['fillColor', 'borderColor', 'fontColor', 'lineColor'];
 const isHex = v => typeof v === 'string' && /^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(v);
@@ -27,6 +28,7 @@ function buildFromAI(d) {
   if (!t0 || typeof t0 !== 'object') throw new Error('沒有 tree');
   const p = newProject(String(d.name || t0.text || '心智圖').split('\n')[0]);
   if (d.palette && PALETTES.find(x => x.id === d.palette)) p.palette = d.palette;
+  if (['mind', 'right', 'org', 'fish', 'timeline'].includes(d.layout)) p.layout = d.layout;
   const idMap = {}, colors = {}, extra = { boxes: [] };
   let alt = 0;
   const apply = (n, t) => {

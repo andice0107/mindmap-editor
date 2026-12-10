@@ -137,6 +137,39 @@ function ghReplaceLocal(proj, f) {
   return p;
 }
 
+/* 找回舊版本：列出這個檔案在 GitHub 上的修改紀錄，選一個開成新分頁（不會蓋掉現在的） */
+async function ghHistory(f, m) {
+  const box = $('#gh-list', m); if (!box || !f) return;
+  box.innerHTML = `<p>讀取「${esc(f.name)}」的修改紀錄中…</p>`;
+  let commits;
+  try { commits = await gh('GET', `${repoUrl()}/commits?path=${encodeURIComponent(f.path)}&per_page=40&t=${Date.now()}`); }
+  catch (e) { box.innerHTML = '<p>讀不到修改紀錄，請檢查網路再試一次。</p><button class="btn" id="gh-back">← 回到清單</button>'; $('#gh-back', box).onclick = () => renderCloudList(m); return; }
+  const fmt = d => { const t = new Date(d); return `${t.getFullYear()}/${t.getMonth() + 1}/${t.getDate()} ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`; };
+  box.innerHTML = `<div class="cloud-hist"><div class="actions" style="justify-content:space-between;margin:0 0 8px"><b>🕘「${esc(f.name)}」的舊版本（新的在上面）</b><button class="btn" id="gh-back">← 回到清單</button></div>
+    <p style="margin:0 0 8px;opacity:.75">打開舊版本會「另開一個新分頁」，不會蓋掉現在的畫布。看完不要的話，直接關掉那個分頁就好。</p>` +
+    (commits || []).map((c, i) => `<div class="cloud-row"><span class="cn">${i === 0 ? '⭐ 最新：' : ''}${fmt(c.commit.author.date)}</span><span class="cs">${esc((c.commit.message || '').slice(0, 30))}</span>
+      <button class="btn" data-ver="${esc(c.sha)}" data-date="${esc(c.commit.author.date)}">打開這個版本</button></div>`).join('') + '</div>';
+  $('#gh-back', box).onclick = () => renderCloudList(m);
+  $$('[data-ver]', box).forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = '下載中…';
+    let txt = null;
+    try { txt = await gh('GET', `${repoUrl()}/contents/${encPath(f.path)}?ref=${b.dataset.ver}`, null, { raw: true }); }
+    catch (e) { // 那個版本的檔名可能不一樣（改過名）：找那次修改裡同一張畫布的檔案
+      try { const c = await gh('GET', `${repoUrl()}/commits/${b.dataset.ver}`); const hit = (c.files || []).find(x => ghIdFromPath(x.filename) === f.id && x.status !== 'removed'); if (hit) txt = await gh('GET', `${repoUrl()}/contents/${encPath(hit.filename)}?ref=${b.dataset.ver}`, null, { raw: true }); } catch (e2) { }
+    }
+    try {
+      const d = JSON.parse(txt);
+      if (!d || !d.project || !d.project.nodes) throw new Error('bad');
+      const p = { links: [], ...d.project, id: uid('p'), name: `${d.project.name || f.name}（${fmt(b.dataset.date)}的版本）`.slice(0, 80) };
+      state.projects.push(p);
+      closeModal(); LAY.clear(); switchProject(p.id); renderTabs();
+      GH.meta[p.id] = { path: ghPathFor(P), sha: null, hash: hashStr(JSON.stringify(projectData(P))), skip: true };
+      lsSet(GH_META, GH.meta); saveNow();
+      toast('已把舊版本開成新分頁。要用它就直接修改，會自動存到雲端；不要的話關掉分頁即可。');
+    } catch (e) { toast('這個版本打不開', 'warn'); b.disabled = false; b.textContent = '打開這個版本'; }
+  });
+}
+
 /* 開啟時：已開著的畫布如果雲端比較新（而且這台沒改過），自動換成雲端版本 */
 async function ghPullOnStart() {
   if (!GH.cfg || !navigator.onLine) return;
@@ -296,6 +329,7 @@ async function renderCloudList(m) {
       const open = state.projects.some(p => p.id === f.id);
       return `<div class="cloud-row"><span class="cn">📄 ${esc(f.name)}</span><span class="cs">${(f.size / 1024).toFixed(0)} KB${open ? '・已開著' : ''}</span>
         <button class="btn" data-gh-open="${esc(f.path)}">${open ? '切換過去' : '打開'}</button>
+        <button class="btn" data-gh-hist="${esc(f.path)}" title="找回以前的版本">🕘 舊版本</button>
         <button class="btn" data-gh-del="${esc(f.path)}" title="從雲端刪除">🗑️</button></div>`;
     }).join('') + (list.some(f => !state.projects.some(p => p.id === f.id)) ? '<div class="actions" style="justify-content:flex-start"><button class="btn" id="gh-openall">全部打開</button></div>' : '') + localHtml;
     bindUp();
@@ -306,6 +340,7 @@ async function renderCloudList(m) {
       try { const p = ghReplaceLocal(await ghDownload(f), f); closeModal(); LAY.clear(); switchProject(p.id); renderTabs(); toast(`已打開「${p.name}」`); }
       catch (e) { toast('打不開這個檔案', 'warn'); b.disabled = false; b.textContent = '打開'; }
     });
+    $$('[data-gh-hist]', box).forEach(b => b.onclick = () => ghHistory(list.find(x => x.path === b.dataset.ghHist), m));
     $$('[data-gh-del]', box).forEach(b => b.onclick = () => {
       const f = list.find(x => x.path === b.dataset.ghDel);
       confirmBox(`要從雲端刪除「${esc(f.name)}」嗎？`, '雲端上的檔案會刪除（GitHub 的歷史紀錄裡還找得回來）。這台裝置如果開著這張畫布，會保留在這台、但不會再上傳。', '從雲端刪除', async () => {
