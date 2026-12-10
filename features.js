@@ -473,3 +473,53 @@ ACTIONS['lasso-mode'] = () => {
   syncLassoBtn(); toast(lassoMode ? '已換成「自由圈選」：在空白處按住滑鼠畫一圈，圈到的就選起來' : '已換成「矩形圈選」：在空白處拖出一個方框來選');
 };
 syncLassoBtn();
+
+/* ---------- 設定欄自動收合：滑鼠離開 1 秒後收起，移到左邊「⚙️ 設定」就打開 ---------- */
+(function () {
+  const PIN_KEY = 'mindmap-editor-panel-pin';
+  const mqHover = window.matchMedia('(hover: hover) and (pointer: fine)');
+  const panel = $('#panel'), handle = $('#panel-handle');
+  let pinned = false, over = false, timer = null;
+  try { pinned = localStorage.getItem(PIN_KEY) === '1'; } catch (e) { }
+  const canAuto = () => mqHover.matches && window.innerWidth >= 900;
+  const isAuto = () => document.body.classList.contains('panel-auto');
+  function apply() {
+    const was = isAuto(), on = canAuto() && !pinned;
+    document.body.classList.toggle('panel-auto', on);
+    if (on) document.body.classList.remove('panel-closed');
+    if (!on) document.body.classList.remove('panel-peek');
+    const b = $('#btn-panel'); if (b) { b.textContent = on ? '📌 固定設定欄' : '⚙️ 設定'; b.classList.toggle('on', canAuto() && pinned); b.title = on ? '讓設定欄一直開著，不自動收起' : (canAuto() ? '改回自動收合（滑鼠離開 1 秒就收起）' : '打開／收起設定面板'); }
+    if (was !== on) render();
+  }
+  const peek = () => { clearTimeout(timer); if (isAuto()) document.body.classList.add('panel-peek'); };
+  const busy = () => {
+    const a = document.activeElement;
+    if (a && panel.contains(a) && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && !/^(range|checkbox|radio|button)$/.test(a.type)) return true;
+    return false;
+  };
+  function later() {
+    clearTimeout(timer);
+    timer = setTimeout(function tick() {
+      if (!isAuto()) return;
+      if (over || busy()) { timer = setTimeout(tick, 600); return; }
+      document.body.classList.remove('panel-peek');
+    }, 1000);
+  }
+  handle.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { over = true; peek(); } });
+  handle.addEventListener('pointerleave', () => { over = false; later(); });
+  handle.addEventListener('click', () => { document.body.classList.contains('panel-peek') ? later() : peek(); });
+  panel.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') { over = true; clearTimeout(timer); } });
+  panel.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') { over = false; if (isAuto()) later(); } });
+  panel.addEventListener('focusout', () => { if (isAuto() && !over) later(); });
+  ACTIONS['toggle-panel'] = () => {
+    if (!canAuto()) { document.body.classList.toggle('panel-closed'); return; }
+    pinned = !pinned; try { localStorage.setItem(PIN_KEY, pinned ? '1' : '0'); } catch (e) { }
+    apply();
+    toast(pinned ? '設定欄已固定，會一直開著。再按一次「⚙️ 設定」就改回自動收合。' : '設定欄改回自動收合：滑鼠移到最左邊的「⚙️ 設定」就打開，離開 1 秒後收起。');
+  };
+  const _openPanelTo = openPanelTo;
+  openPanelTo = function (sel) { peek(); _openPanelTo(sel); };
+  window.addEventListener('resize', apply);
+  if (mqHover.addEventListener) mqHover.addEventListener('change', apply);
+  apply();
+})();

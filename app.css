@@ -377,3 +377,34 @@ body.outline-open #zoom-ctl { right: calc(min(440px, 46%) + 14px); }
 }
 #note-tip b { display: block; margin-bottom: 4px; }
 .cloud-hist { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+
+/* ---------- 上方列縮小約 30%（2026-12-10） ---------- */
+#topbar { padding: 3px 12px; gap: 10px; }
+.logo { font-size: 24px; }
+#title-text { font-size: 16px; }
+#save-state, #cloud-state { font-size: 12px; }
+.tb { min-width: 52px; min-height: 36px; padding: 1px 8px; font-size: 12.5px; border-radius: 9px; }
+.tb .ic { font-size: 14px; line-height: 1; }
+.sep { height: 28px; }
+.tools { gap: 5px; }
+#tabs { padding: 3px 12px; gap: 6px; }
+.tab { min-height: 29px; font-size: 14px; padding: 0 2px 0 12px; border-radius: 8px; }
+.tab button { width: 26px; height: 26px; font-size: 14px; }
+.addtab { min-height: 29px; padding: 0 12px; border-radius: 8px; font-size: 14px; }
+
+/* ---------- 設定欄自動收合（滑鼠離開 1 秒後收起） ---------- */
+#panel-handle { display: none; }
+body.panel-auto #panel {
+  position: absolute; left: 0; top: 0; bottom: 0; z-index: 35; box-shadow: 10px 0 30px rgba(15,23,42,.18);
+  transform: translateX(-100%); transition: transform .18s ease; visibility: hidden;
+}
+body.panel-auto.panel-peek #panel { transform: none; visibility: visible; }
+body.panel-auto #panel-handle {
+  display: flex; position: absolute; left: 0; top: 0; bottom: 0; width: 22px; z-index: 34;
+  align-items: center; justify-content: center; background: var(--card); border-right: 1px solid var(--line);
+  writing-mode: vertical-rl; font-size: 14px; font-weight: 700; color: var(--muted); cursor: pointer; letter-spacing: 4px; user-select: none;
+}
+body.panel-auto #panel-handle:hover { background: var(--pri-soft); color: var(--text); }
+body.panel-auto #corner-left { left: 34px; }
+body.panel-auto.panel-closed #panel { display: block; }
+body.presenting #panel-handle, body.answering #panel-handle { display: none !important; }
