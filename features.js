@@ -465,3 +465,11 @@ try {
     setTimeout(() => toast('新功能：用滑鼠在空白處拖曳可以「圈選」方塊和線；要移動畫布，請按住空白鍵（或滑鼠中間的滾輪鍵）再拖。'), 1200);
   }
 } catch (e) { }
+
+/* ---------- 圈選方式：矩形／自由（不規則）---------- */
+function syncLassoBtn() { const b = $('#btn-lasso'); if (b) { b.textContent = lassoMode ? '〰️ 自由圈選' : '⬚ 矩形圈選'; b.title = '按一下切換圈選方式（目前：' + (lassoMode ? '自由畫圈' : '矩形') + '）'; } }
+ACTIONS['lasso-mode'] = () => {
+  lassoMode = !lassoMode; try { localStorage.setItem('mindmap-editor-lasso', lassoMode ? '1' : '0'); } catch (e) { }
+  syncLassoBtn(); toast(lassoMode ? '已換成「自由圈選」：在空白處按住滑鼠畫一圈，圈到的就選起來' : '已換成「矩形圈選」：在空白處拖出一個方框來選');
+};
+syncLassoBtn();
