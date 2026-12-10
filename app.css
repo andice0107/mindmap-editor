@@ -313,3 +313,7 @@ details.howto summary { font-weight: 700; cursor: pointer; }
 #g-links [data-link] .hit { cursor: move; }
 .tab button[data-rename] { font-size: 14px; }
 .fill-tr button { min-height: 46px; padding: 0 14px; }
+#drop-ov { position: fixed; inset: 0; z-index: 9000; display: none; align-items: center; justify-content: center; background: rgba(79,70,229,.18); border: 6px dashed var(--pri); pointer-events: none; }
+#drop-ov.on { display: flex; }
+#drop-ov .drop-box { background: var(--card); color: var(--text); border-radius: 20px; padding: 28px 40px; text-align: center; display: flex; flex-direction: column; gap: 8px; font-size: 22px; box-shadow: 0 10px 40px rgba(0,0,0,.25); }
+#drop-ov .drop-box span { font-size: 16px; color: var(--muted); }

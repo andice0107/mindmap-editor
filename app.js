@@ -2155,3 +2155,45 @@ function init() {
 }
 window.addEventListener('resize', () => { if (presenting) fitView(false, pState.shown); else render(); });
 init();
+
+/* ---------------- 拖曳檔案進來：開成新分頁 ---------------- */
+(function () {
+  const ov = document.createElement('div');
+  ov.id = 'drop-ov';
+  ov.innerHTML = '<div class="drop-box"><div style="font-size:56px">📂</div><b>放開滑鼠，就會開成新的畫布分頁</b><span>可以放心智圖工具存的 .json 檔，或 AI 給的 .md／.txt 檔；一次可以拖好幾個</span></div>';
+  document.body.appendChild(ov);
+  let depth = 0;
+  const hasFiles = e => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+  window.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); depth++; ov.classList.add('on'); });
+  window.addEventListener('dragover', e => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  window.addEventListener('dragleave', e => { if (!hasFiles(e)) return; depth = Math.max(0, depth - 1); if (!depth) ov.classList.remove('on'); });
+  window.addEventListener('drop', e => {
+    if (!hasFiles(e)) return;
+    e.preventDefault(); depth = 0; ov.classList.remove('on');
+    if (presenting) { toast('請先離開上課投影，再拖檔案進來', 'warn'); return; }
+    const files = [...e.dataTransfer.files].filter(f => /\.(json|md|markdown|txt)$/i.test(f.name));
+    if (!files.length) { toast('只能拖心智圖的 .json 檔（或 AI 給的 .md／.txt 檔）', 'warn'); return; }
+    let ok = 0, bad = [];
+    const next = i => {
+      if (i >= files.length) {
+        if (ok) toast(ok === 1 ? '已在新分頁打開檔案' : `已打開 ${ok} 個檔案，各自一個新分頁`);
+        if (bad.length) toast('這些檔案打不開：' + bad.join('、'), 'warn');
+        return;
+      }
+      const f = files[i], rd = new FileReader();
+      rd.onload = () => {
+        const txt = String(rd.result).replace(/^﻿/, '');
+        const name = f.name.replace(/\.(json|md|markdown|txt)$/i, '');
+        try {
+          if (/\.json$/i.test(f.name)) { importData(JSON.parse(txt), name); ok++; }
+          else if (typeof importAIText === 'function') { const t0 = toast; window.toast = () => { }; let r; try { r = importAIText(txt); } finally { window.toast = t0; } if (r) { if (P && name) { P.name = name.slice(0, 60); renderTabs(); commit(); } ok++; } else bad.push(f.name); }
+          else bad.push(f.name);
+        } catch (err) { bad.push(f.name); }
+        next(i + 1);
+      };
+      rd.onerror = () => { bad.push(f.name); next(i + 1); };
+      rd.readAsText(f);
+    };
+    next(0);
+  });
+})();
