@@ -322,12 +322,13 @@ async function renderCloudList(m) {
   try {
     const list = await ghList();
     const localOnly = state.projects.filter(p => !list.some(f => f.id === p.id));
-    const localHtml = localOnly.length ? `<h4 style="margin:14px 0 4px">📱 只在這台裝置、還沒存到雲端的畫布</h4>` + localOnly.map(p => `<div class="cloud-row"><span class="cn">📄 ${esc(p.name || '未命名')}</span><span class="cs">還沒上傳</span>
+    const localHtml = localOnly.length ? `<h4 style="margin:14px 0 4px">📱 只在這台裝置、還沒存到雲端的畫布</h4>` + localOnly.map(p => `<div class="cloud-row"><span class="cn" data-full="${esc(p.name || '未命名')}">📄 ${esc(p.name || '未命名')}</span><span class="cs">還沒上傳</span>
         <button class="btn primary" data-gh-up="${esc(p.id)}">⬆️ 存到雲端</button></div>`).join('') : '';
     if (!list.length) { box.innerHTML = '<p>雲端上還沒有畫布。這台的畫布有修改時就會自動存上去。</p>' + localHtml; bindUp(); return; }
-    box.innerHTML = (localOnly.length ? '<h4 style="margin:4px 0">☁️ 雲端上的畫布</h4>' : '') + list.map(f => {
+    box.innerHTML = (localOnly.length ? '<h4 style="margin:4px 0">☁️ 雲端上的畫布</h4>' : '') +
+      `<div class="cloud-multi"><label class="cm-all"><input type="checkbox" id="gh-selall"> 全選</label><span id="gh-selcount">勾選要刪除的畫布</span><button class="btn danger" id="gh-delsel" disabled>🗑️ 刪除勾選的</button></div>` + list.map(f => {
       const open = state.projects.some(p => p.id === f.id);
-      return `<div class="cloud-row"><span class="cn">📄 ${esc(f.name)}</span><span class="cs">${(f.size / 1024).toFixed(0)} KB${open ? '・已開著' : ''}</span>
+      return `<div class="cloud-row"><label class="cm-chk" title="勾選"><input type="checkbox" data-gh-chk="${esc(f.path)}"></label><span class="cn" data-full="${esc(f.name)}">📄 ${esc(f.name)}</span><span class="cs">${(f.size / 1024).toFixed(0)} KB${open ? '・已開著' : ''}</span>
         <button class="btn" data-gh-open="${esc(f.path)}">${open ? '切換過去' : '打開'}</button>
         <button class="btn" data-gh-hist="${esc(f.path)}" title="找回以前的版本">🕘 舊版本</button>
         <button class="btn" data-gh-del="${esc(f.path)}" title="從雲端刪除">🗑️</button></div>`;
@@ -341,18 +342,39 @@ async function renderCloudList(m) {
       catch (e) { toast('打不開這個檔案', 'warn'); b.disabled = false; b.textContent = '打開'; }
     });
     $$('[data-gh-hist]', box).forEach(b => b.onclick = () => ghHistory(list.find(x => x.path === b.dataset.ghHist), m));
-    $$('[data-gh-del]', box).forEach(b => b.onclick = () => {
-      const f = list.find(x => x.path === b.dataset.ghDel);
-      confirmBox(`要從雲端刪除「${esc(f.name)}」嗎？`, '雲端上的檔案會刪除（GitHub 的歷史紀錄裡還找得回來）。這台裝置如果開著這張畫布，會保留在這台、但不會再上傳。', '從雲端刪除', async () => {
-        try {
-          await gh('DELETE', `${repoUrl()}/contents/${encPath(f.path)}`, { message: `刪除心智圖：${f.name}`, sha: f.sha });
-          const local = state.projects.find(p => p.id === f.id);
-          if (local) { local.id = uid('p'); if (state.activeId === f.id) state.activeId = local.id; GH.meta[local.id] = { path: ghPathFor(local), sha: null, hash: hashStr(JSON.stringify(projectData(local))), skip: true }; }
-          delete GH.meta[f.id]; lsSet(GH_META, GH.meta); saveNow(); renderTabs();
-          toast('已從雲端刪除'); openCloudList();
-        } catch (e) { toast('刪除失敗，請稍後再試', 'warn'); }
+    // 刪除（一個或多個）：一定先確認
+    const delFiles = files => {
+      const names = files.map(f => `<li>${esc(f.name)}</li>`).join('');
+      confirmBox(files.length === 1 ? `要從雲端刪除「${esc(files[0].name)}」嗎？` : `要從雲端刪除這 ${files.length} 張畫布嗎？`,
+        (files.length > 1 ? `<ul class="cm-names">${names}</ul>` : '') + '雲端上的檔案會刪除（GitHub 的歷史紀錄裡還找得回來）。這台裝置如果開著這些畫布，會保留在這台、但不會再上傳。', files.length === 1 ? '從雲端刪除' : `刪除 ${files.length} 張`, async () => {
+        let ok = 0, bad = [];
+        toast(`刪除中…（共 ${files.length} 張）`);
+        for (const f of files) {
+          try {
+            await gh('DELETE', `${repoUrl()}/contents/${encPath(f.path)}`, { message: `刪除心智圖：${f.name}`, sha: f.sha });
+            const local = state.projects.find(p => p.id === f.id);
+            if (local) { local.id = uid('p'); if (state.activeId === f.id) state.activeId = local.id; GH.meta[local.id] = { path: ghPathFor(local), sha: null, hash: hashStr(JSON.stringify(projectData(local))), skip: true }; }
+            delete GH.meta[f.id]; ok++;
+          } catch (e) { bad.push(f.name); }
+        }
+        lsSet(GH_META, GH.meta); saveNow(); renderTabs();
+        if (ok) toast(ok === 1 ? '已從雲端刪除' : `已從雲端刪除 ${ok} 張畫布`);
+        if (bad.length) toast('這些沒刪成功，請稍後再試：' + bad.join('、'), 'warn');
+        openCloudList();
       });
-    });
+    };
+    $$('[data-gh-del]', box).forEach(b => b.onclick = () => delFiles([list.find(x => x.path === b.dataset.ghDel)]));
+    const chks = $$('[data-gh-chk]', box), selAll = $('#gh-selall', box), delSel = $('#gh-delsel', box), cnt = $('#gh-selcount', box);
+    const updSel = () => {
+      const n = chks.filter(c => c.checked).length;
+      delSel.disabled = !n; delSel.textContent = n ? `🗑️ 刪除勾選的 ${n} 張` : '🗑️ 刪除勾選的';
+      cnt.textContent = n ? `已勾選 ${n} / ${chks.length} 張` : '勾選要刪除的畫布';
+      selAll.checked = n === chks.length; selAll.indeterminate = n > 0 && n < chks.length;
+      chks.forEach(c => c.closest('.cloud-row').classList.toggle('picked', c.checked));
+    };
+    chks.forEach(c => c.onchange = updSel);
+    selAll.onchange = () => { chks.forEach(c => c.checked = selAll.checked); updSel(); };
+    delSel.onclick = () => { const fs = chks.filter(c => c.checked).map(c => list.find(x => x.path === c.dataset.ghChk)).filter(Boolean); if (fs.length) delFiles(fs); };
     const oa = $('#gh-openall', box);
     if (oa) oa.onclick = async () => {
       oa.disabled = true; oa.textContent = '下載中…';
@@ -374,4 +396,22 @@ async function renderCloudList(m) {
   ghDirtyProjects = function () { return origDirty().filter(p => { const m = GH.meta[p.id]; return !(m && m.skip && m.hash === hashStr(JSON.stringify(projectData(p)))); }); };
   ghSetStatus(GH.cfg ? 'ok' : 'off');
   if (GH.cfg) ghPullOnStart();
+})();
+
+/* 名稱太長被截掉時：滑鼠一移上去就馬上顯示完整名稱 */
+(function () {
+  let tip = null;
+  const hide = () => { if (tip) tip.style.display = 'none'; };
+  document.addEventListener('mouseover', e => {
+    const el = e.target.closest && e.target.closest('[data-full]');
+    if (!el) { hide(); return; }
+    if (el.scrollWidth <= el.clientWidth + 1) { hide(); return; }
+    if (!tip) { tip = document.createElement('div'); tip.id = 'full-tip'; document.body.appendChild(tip); }
+    tip.textContent = el.dataset.full; tip.style.display = 'block';
+    const r = el.getBoundingClientRect();
+    tip.style.left = Math.max(8, Math.min(r.left, innerWidth - tip.offsetWidth - 8)) + 'px';
+    tip.style.top = (r.bottom + 6 + tip.offsetHeight > innerHeight ? r.top - tip.offsetHeight - 6 : r.bottom + 6) + 'px';
+  });
+  document.addEventListener('scroll', hide, true);
+  document.addEventListener('pointerdown', hide, true);
 })();

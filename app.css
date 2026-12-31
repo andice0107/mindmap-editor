@@ -408,3 +408,14 @@ body.panel-auto #panel-handle:hover { background: var(--pri-soft); color: var(--
 body.panel-auto #corner-left { left: 34px; }
 body.panel-auto.panel-closed #panel { display: block; }
 body.presenting #panel-handle, body.answering #panel-handle { display: none !important; }
+
+/* 雲端清單：多選刪除、完整名稱提示 */
+.cloud-multi { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 6px 6px 14px; margin-bottom: 2px; }
+.cloud-multi .cm-all { display: flex; align-items: center; gap: 8px; font-weight: 700; cursor: pointer; }
+.cloud-multi #gh-selcount { flex: 1; color: var(--muted); font-size: 14px; }
+.cloud-multi .btn.danger:disabled { opacity: .4; cursor: default; }
+.cloud-multi input, .cm-chk input { width: 22px; height: 22px; accent-color: var(--pri); cursor: pointer; }
+.cm-chk { display: flex; align-items: center; padding-right: 2px; cursor: pointer; }
+.cloud-row.picked { border-color: var(--danger); background: #fef2f2; }
+.cm-names { max-height: 40vh; overflow: auto; margin: 6px 0 10px; padding-left: 22px; line-height: 1.7; font-weight: 700; }
+#full-tip { position: fixed; z-index: 9999; display: none; max-width: min(680px, 90vw); background: #1e293b; color: #fff; padding: 8px 12px; border-radius: 10px; font-size: 15px; font-weight: 600; line-height: 1.5; box-shadow: 0 8px 24px rgba(15,23,42,.3); pointer-events: none; word-break: break-all; }
