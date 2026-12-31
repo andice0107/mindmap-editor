@@ -914,7 +914,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) saveN
 /* ---------------- 畫布分頁 ---------------- */
 function renderTabs() {
   $('#tab-list').innerHTML = state.projects.map(p =>
-    `<div class="tab ${p.id === state.activeId ? 'active' : ''}" data-tab="${p.id}" title="點兩下可以改名"><span class="tname">${esc(p.name || '未命名')}</span>${p.id === state.activeId ? `<button data-rename="${p.id}" title="改畫布名稱">✏️</button>` : ''}<button data-close="${p.id}" title="關閉這張畫布">✕</button></div>`).join('');
+    `<div class="tab ${p.id === state.activeId ? 'active' : ''}" data-tab="${p.id}" title="點兩下可以改名"><span class="tname" data-full="${esc(p.name || '未命名')}">${esc(p.name || '未命名')}</span>${p.id === state.activeId ? `<button data-rename="${p.id}" title="改畫布名稱">✏️</button>` : ''}<button data-close="${p.id}" title="關閉這張畫布">✕</button></div>`).join('');
 }
 function switchProject(id) {
   if (P && id === P.id) return;
